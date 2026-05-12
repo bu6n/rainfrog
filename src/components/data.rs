@@ -17,7 +17,7 @@ use crate::{
   app::AppState,
   components::Component,
   config::Config,
-  database::{Rows, header_to_vec, statement_type_string},
+  database::{Header, Rows, header_to_vec, statement_type_string},
   focus::Focus,
   utils::get_export_dir,
 };
@@ -250,6 +250,47 @@ impl Data<'_> {
   }
 }
 
+fn extract_table_name_from_history(app_state: &AppState) -> Option<String> {
+  use sqlparser::ast::{SetExpr, TableFactor};
+  use sqlparser::dialect::GenericDialect;
+  use sqlparser::parser::Parser;
+
+  let query = app_state.history.first()?.query_lines.join(" ");
+  let ast = Parser::parse_sql(&GenericDialect {}, &query).ok()?;
+  let statement = ast.into_iter().next()?;
+
+  match statement {
+    Statement::Query(q) => match *q.body {
+      SetExpr::Select(select) => {
+        let table_with_joins = select.from.into_iter().next()?;
+        match table_with_joins.relation {
+          TableFactor::Table { name, .. } => Some(name.to_string()),
+          _ => None,
+        }
+      },
+      _ => None,
+    },
+    _ => None,
+  }
+}
+
+fn build_delete_query(table_name: &str, headers: &[Header], row: &[String]) -> String {
+  let conditions: Vec<String> = headers
+    .iter()
+    .zip(row.iter())
+    .map(|(header, value)| {
+      let col = format!("\"{}\"", header.name.replace('"', "\"\""));
+      if value == "NULL" {
+        format!("{col} IS NULL")
+      } else {
+        let escaped = value.replace('\'', "''");
+        format!("{col} = '{escaped}'")
+      }
+    })
+    .collect();
+  format!("DELETE FROM {table_name} WHERE {}", conditions.join(" AND "))
+}
+
 impl<'a> SettableDataTable<'a> for Data<'a> {
   fn set_data_state(&mut self, data: Option<Result<Rows>>, statement_type: Option<Statement>) {
     self.explain_width = 0;
@@ -435,6 +476,19 @@ impl Component for Data<'_> {
       },
       Input { key: Key::Char('V'), .. } => {
         self.scrollable.transition_selection_mode(Some(SelectionMode::Row));
+      },
+      Input { key: Key::Char('d'), .. } => {
+        if let DataState::HasResults(rows) = &self.data_state {
+          if let Some(SelectionMode::Row) = self.scrollable.get_selection_mode() {
+            let (_, y) = self.scrollable.get_cell_offsets();
+            if let Some(selected_row) = rows.rows.get(y) {
+              if let Some(table_name) = extract_table_name_from_history(app_state) {
+                let delete_query = build_delete_query(&table_name, &rows.headers, selected_row);
+                self.command_tx.clone().unwrap().send(Action::RequestDeleteRow(delete_query))?;
+              }
+            }
+          }
+        }
       },
       Input { key: Key::Enter, .. } => {
         match self.scrollable.get_selection_mode() {

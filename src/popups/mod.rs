@@ -5,6 +5,7 @@ use sqlparser::ast::Statement;
 use crate::{app::AppState, database::Rows};
 
 pub mod confirm_bypass;
+pub mod confirm_delete_row;
 pub mod confirm_export;
 pub mod confirm_query;
 pub mod confirm_tx;
@@ -27,6 +28,7 @@ pub enum PopUpPayload {
   ConfirmExport(bool),
   ConfirmYank(bool),
   NamedFavorite(String, Vec<String>),
+  ConfirmDeleteRow(String),
 }
 
 pub trait PopUp {

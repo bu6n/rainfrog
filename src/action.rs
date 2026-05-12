@@ -64,4 +64,5 @@ pub enum Action {
   RequestSaveFavorite(Vec<String>),
   SaveFavorite(String, Vec<String>),
   DeleteFavorite(String),
+  RequestDeleteRow(String),
 }
